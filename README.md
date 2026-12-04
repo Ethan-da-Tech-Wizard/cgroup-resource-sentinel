@@ -32,6 +32,12 @@ python3 -m cgroupsentinel generate-override example.service --profile standard
 
 The CLI also provides `audit`, `inspect`, and JSON output for supported commands. Use each subcommand’s `--help` for options. Applying an override (`--apply`) changes systemd configuration and may affect a service; review the generated file, destination, and rollback plan first. Applying a file does not itself establish that it is appropriate for the workload.
 
+## Live Execution Proof (Real Run)
+
+Real terminal capture running `report`, `pressure`, and `generate-override` (dry-run preview) against a live Linux systemd + cgroup v2 host:
+
+![Real live terminal run of cgroup-resource-sentinel](assets/live-run-screenshot.png)
+
 ## Visual Walkthrough & Execution Previews
 
 ### 1. Systemd Unit Cgroup Resource Risk Audit
@@ -59,7 +65,7 @@ The repository includes a comprehensive unit test suite in [tests/](tests/):
 python3 -B -m unittest discover -s tests -v
 ```
 
-All 23 test cases run across Python 3.9 through 3.13 on Ubuntu and macOS in GitHub Actions CI (`.github/workflows/ci.yml`).
+All 26 test cases run across Python 3.9 through 3.13 on Ubuntu and macOS in GitHub Actions CI (`.github/workflows/ci.yml`).
 
 ## Engineering Standards & Magi Bible 📖
 
