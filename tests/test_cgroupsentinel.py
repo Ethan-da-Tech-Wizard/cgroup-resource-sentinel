@@ -527,6 +527,75 @@ class TestDropInGenerator(unittest.TestCase):
         self.assertIn("MemoryMax=1.0G", content)
         self.assertIn("CPUQuota=100%", content)
 
+    def test_unit_name_path_traversal_rejected(self) -> None:
+        """Verifies path traversal unit names raise ValueError in generator."""
+        limits = ResourceLimits(memory_max=1024**3)
+        dest = Path(self.test_dir) / "etc_systemd"
+        malicious_names = [
+            "../../etc/cron.d/evil",
+            "../evil.service",
+            "subdir/nginx.service",
+            "subdir\\nginx.service",
+            "foo..bar.service",
+        ]
+        for bad_name in malicious_names:
+            with self.subTest(unit_name=bad_name):
+                with self.assertRaises(ValueError):
+                    self.generator.write_drop_in(
+                        unit_name=bad_name,
+                        limits=limits,
+                        destination_dir=dest,
+                        dry_run=False,
+                    )
+                with self.assertRaises(ValueError):
+                    self.generator.generate_drop_in_content(bad_name, limits)
+
+    def test_unit_name_directive_injection_rejected(self) -> None:
+        """Verifies newline/control-char directive injection raises ValueError."""
+        limits = ResourceLimits(memory_max=1024**3)
+        dest = Path(self.test_dir) / "etc_systemd"
+        malicious_names = [
+            "nginx.service\nExecStartPre=/bin/evil",
+            "nginx.service\r\nExecStartPre=/bin/evil",
+            "nginx.service\n",
+            "nginx\x00.service",
+            "",
+            "a" * 256,
+        ]
+        for bad_name in malicious_names:
+            with self.subTest(unit_name=bad_name):
+                with self.assertRaises(ValueError):
+                    self.generator.write_drop_in(
+                        unit_name=bad_name,
+                        limits=limits,
+                        destination_dir=dest,
+                        dry_run=False,
+                    )
+                with self.assertRaises(ValueError):
+                    self.generator.generate_drop_in_content(bad_name, limits)
+
+    def test_legitimate_unit_names_accepted(self) -> None:
+        """Verifies legitimate systemd unit names (including templated units) work cleanly."""
+        limits = ResourceLimits(memory_max=1024**3, cpu_quota_percent=100.0)
+        dest = Path(self.test_dir) / "etc_systemd"
+        valid_names = [
+            "nginx.service",
+            "user@1000.service",
+            "wg-quick@wg0.service",
+        ]
+        for unit_name in valid_names:
+            with self.subTest(unit_name=unit_name):
+                target_file, content = self.generator.write_drop_in(
+                    unit_name=unit_name,
+                    limits=limits,
+                    destination_dir=dest,
+                    dry_run=False,
+                )
+                self.assertTrue(target_file.exists())
+                self.assertEqual(target_file.parent.name, f"{unit_name}.d")
+                self.assertIn(f"# Target Unit: {unit_name}", content)
+                self.assertIn("MemoryMax=1.0G", content)
+
 
 # CLI tests call the cmd_* handlers directly with parsed args and capture stdout,
 # rather than spawning a subprocess; --json keeps the output machine-checkable.

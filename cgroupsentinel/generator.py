@@ -16,14 +16,47 @@ from __future__ import annotations
 
 ## Operating system interface for environment variables and sysconf
 import os
+## Regular expressions for strict systemd unit name validation
+import re
 ## Object-oriented filesystem path operations
 from pathlib import Path
 ## Type hinting annotations
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 ## Import telemetry inspector and domain models
 from .inspector import CgroupInspector
 from .models import HostMemoryInfo, ResourceLimits, format_bytes_human, parse_human_bytes
+
+## Strict allowlist pattern for systemd unit names (anchors \A/\Z reject trailing newlines)
+_UNIT_NAME_PATTERN: re.Pattern[str] = re.compile(r"\A[A-Za-z0-9:_@.-]{1,255}\Z")
+
+
+def _validate_unit_name(unit_name: str) -> str:
+    """
+    Validates a systemd unit name against a strict character allowlist.
+
+    Enforces ^[A-Za-z0-9:_@.-]+$ (length 1..255) and rejects path traversal
+    sequences ('..', '/', '\\'), newlines ('\\n', '\\r'), and control characters
+    before the name is interpolated into drop-in paths or INI comments.
+
+    Parameters:
+        unit_name: Candidate systemd unit name.
+
+    Returns:
+        str: The validated unit name unchanged.
+
+    Raises:
+        ValueError: If unit_name fails validation.
+    """
+    if not isinstance(unit_name, str) or not (1 <= len(unit_name) <= 255):
+        raise ValueError(f"Invalid systemd unit name: {unit_name!r}")
+    if ".." in unit_name or "/" in unit_name or "\\" in unit_name:
+        raise ValueError(f"Invalid systemd unit name (path traversal rejected): {unit_name!r}")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in unit_name):
+        raise ValueError(f"Invalid systemd unit name (control character rejected): {unit_name!r}")
+    if not _UNIT_NAME_PATTERN.fullmatch(unit_name):
+        raise ValueError(f"Invalid systemd unit name (disallowed characters): {unit_name!r}")
+    return unit_name
 
 
 class DropInGenerator:
@@ -204,11 +237,14 @@ class DropInGenerator:
         Returns:
             str: Full configuration text.
         """
+        ## Validate unit name before interpolating into drop-in header comments
+        validated_name: str = _validate_unit_name(unit_name)
+
         ## Assemble descriptive educational header comments explaining cgroup v2 mechanics
         header_lines: List[str] = [
             f"# ====================================================================",
             f"# Cgroup Resource Sentinel: Automated Drop-in Override",
-            f"# Target Unit: {unit_name}",
+            f"# Target Unit: {validated_name}",
             f"# Generated: Protected against unconstrained memory leaks & CPU lockup",
             f"#",
             f"# Educational Kernel Mechanics:",
@@ -254,8 +290,11 @@ class DropInGenerator:
         Returns:
             Tuple[Path, str]: (Target drop-in file path, generated file content).
         """
-        ## Normalize unit name with .service extension
-        normalized: str = unit_name if unit_name.endswith(".service") else f"{unit_name}.service"
+        ## Validate unit name strictly before constructing paths or drop-in content
+        validated_name: str = _validate_unit_name(unit_name)
+        ## Normalize unit name with .service extension and re-validate final name
+        normalized: str = validated_name if validated_name.endswith(".service") else f"{validated_name}.service"
+        normalized = _validate_unit_name(normalized)
         ## Generate full configuration file text
         content: str = self.generate_drop_in_content(normalized, limits)
 
